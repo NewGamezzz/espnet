@@ -1,0 +1,69 @@
+# LibriSpeech-PC cross-sentence test (F5-TTS paper, 1,127 pinned prompt and
+# target pairs of LibriSpeech test-clean) for one frozen checkpoint of the
+# Delta run. Run through local/delta/eval_ls_pc.sbatch, which sets the two
+# environment variables below, builds the manifest and scores the audio with
+# the official F5-TTS scripts.
+#
+#   EMILIA_EVAL_CKPT  the checkpoint file. Never last.ckpt of a run that is
+#                     still training: that link is repointed, and its target
+#                     deleted, at every epoch end.
+#   EMILIA_EVAL_NAME  a name for it. It is part of exp_tag, so every
+#                     checkpoint has its own output directory; the infer
+#                     stage clears its output directory before it writes.
+recipe_dir: .
+
+exp_tag: eval_ls_pc_${oc.env:EMILIA_EVAL_NAME}
+exp_dir: ${recipe_dir}/exp/${exp_tag}
+data_dir: ${recipe_dir}/data
+inference_dir: ${exp_dir}/${self_name:}
+
+# F5TTSInference defaults to the CPU
+device: cuda
+
+sample_rate: 24000
+
+# Every row pins its own prompt (egs3/libritts/tts/local/prepare_librispeech_pc.py),
+# so there is no reference selection here.
+dataset:
+  _target_: espnet3.components.data.data_organizer.DataOrganizer
+  recipe_dir: ${recipe_dir}
+  test:
+    - name: librispeech_pc
+      data_src: egs3.libritts.tts.dataset.librispeech_pc
+      data_src_args:
+        manifest_path: ${data_dir}/eval/librispeech_pc/manifest.tsv
+        fs: ${sample_rate}
+
+parallel:
+  env: local
+  n_workers: 1
+
+model:
+  _target_: espnet2.tts.f5.inference.F5TTSInference
+  # the model and the tokenization are rebuilt from the training config
+  train_config: ${recipe_dir}/conf/training_f5_tts_base_delta.yaml
+  ckpt_path: ${oc.env:EMILIA_EVAL_CKPT}
+  use_ema: true
+  vocoder_name: vocos
+  vocoder_path: null
+  target_sample_rate: ${sample_rate}
+  # the paper's sampling settings
+  nfe_step: 32
+  cfg_strength: 2.0
+  sway_sampling_coef: -1.0
+  speed: 1.0
+  # fixed, so that two runs of one checkpoint give the same audio
+  seed: 0
+
+input_key: [text, ref_speech, ref_text]
+batch_size: null
+output_fn: src.inference.build_output
+output_artifacts:
+  wav:
+    type: wav
+    sample_rate: ${sample_rate}
+
+provider:
+  _target_: espnet3.systems.base.inference_provider.InferenceProvider
+runner:
+  _target_: espnet3.systems.base.inference_runner.InferenceRunner
